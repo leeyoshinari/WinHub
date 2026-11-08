@@ -2,36 +2,29 @@
 # -*- coding: utf-8 -*-
 # @Author: leeyoshinari
 
+import time
 from litestar import Request
 from litestar.exceptions import HTTPException
-from settings import SECRET_KEY
 from mycloud.models import SessionBase
-from common.messages import Msg
-import jwt
+from mycloud.database import Sessions
+from settings import TOKEN_EXPIRE_TIME
 
 
-# SECRET_KEY 必须配置且具备足够强度，否则拒绝启动，避免使用弱密钥或默认密钥伪造 token
-if not SECRET_KEY or len(SECRET_KEY) < 32:
-    raise RuntimeError("winHubSecretKey is not configured or too weak, please set a strong SECRET_KEY in .env")
-
-
-# 校验用户是否登陆，返回用户名
+# 校验用户是否登陆，返回用户名, 每次请求更新 session 过期时间
 # 从 cookie 中校验
 async def auth(request: Request) -> SessionBase:
     lang = request.headers.get('lang', 'en')
     ip = request.headers.get('x-real-ip', '')
-    token = request.cookies.get("token", None)
+    user_id = request.cookies.get("u", "")
+    session_id = request.cookies.get("token", None)
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-        return SessionBase(username=payload['username'], groupname=payload['groupname'], ip=ip, lang=lang, token=token)
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail=Msg.ToeknCheckExpire.get_text(lang))
-    except jwt.InvalidSignatureError:
-        raise HTTPException(status_code=401, detail=Msg.ToeknCheckNotMatch.get_text(lang))
-    except jwt.DecodeError:
-        raise HTTPException(status_code=401, detail=Msg.ToeknCheckFormat.get_text(lang))
-    except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail=Msg.ToeknCheckInvalid.get_text(lang))
+        session: Sessions = await Sessions.get_one(user_id)
+        current_time = int(time.time())
+        if session.session_id == session_id and session.expires > current_time:
+            await Sessions.update(session.user_id, expires=current_time + TOKEN_EXPIRE_TIME)
+            return SessionBase(username=session.user_id, groupname=session.group_id, ip=ip, lang=lang, token=session.session_id)
+        else:
+            raise HTTPException(status_code=401)
     except:
         raise HTTPException(status_code=401)
 
@@ -40,18 +33,16 @@ async def auth(request: Request) -> SessionBase:
 async def auth_url(request: Request) -> SessionBase:
     lang = request.query_params.get('lang', 'en')
     ip = request.headers.get('x-real-ip', '')
-    token = request.query_params.get("token", None)
+    user_id = request.query_params.get('u', '')
+    session_id = request.query_params.get("token", None)
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-        return SessionBase(username=payload['username'], groupname=payload['groupname'], ip=ip, lang=lang, token=token)
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail=Msg.ToeknCheckExpire.get_text(lang))
-    except jwt.InvalidSignatureError:
-        raise HTTPException(status_code=401, detail=Msg.ToeknCheckNotMatch.get_text(lang))
-    except jwt.DecodeError:
-        raise HTTPException(status_code=401, detail=Msg.ToeknCheckFormat.get_text(lang))
-    except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail=Msg.ToeknCheckInvalid.get_text(lang))
+        session: Sessions = await Sessions.get_one(user_id)
+        current_time = int(time.time())
+        if session.session_id == session_id and session.expires > current_time:
+            await Sessions.update(session.user_id, expires=current_time + TOKEN_EXPIRE_TIME)
+            return SessionBase(username=session.user_id, groupname=session.group_id, ip=ip, lang=lang, token=session.session_id)
+        else:
+            raise HTTPException(status_code=401)
     except:
         raise HTTPException(status_code=401)
 

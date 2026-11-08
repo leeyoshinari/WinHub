@@ -11,13 +11,12 @@ import traceback
 from litestar import Controller, get, post, Request, Response
 from litestar.di import Provide
 from mycloud import models
-from mycloud.database import Group, User, FileExplorer
+from mycloud.database import Group, User, FileExplorer, Sessions
 from mycloud.auth_middleware import auth, no_auth
 from common.calc import str_md5, parse_pwd
 from common.results import Result
 from common.messages import Msg
-from settings import BASE_PATH, ROOT_PATH, SECRET_KEY
-import jwt
+from settings import BASE_PATH, ROOT_PATH, TOKEN_EXPIRE_TIME
 
 
 logger = logging.getLogger(__name__)
@@ -30,13 +29,17 @@ class UserContoller(Controller):
 
     @get("/status", summary="Get login status (获取用户登录状态)")
     async def get_status(self, request: Request) -> Result:
-        token = request.cookies.get("token", None)
+        session_id = request.cookies.get("token", None)
+        user_id = request.cookies.get("u", "")
         try:
-            payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-            user = await User.get(payload['username'])
-            return Result(data=user.nickname)
+            session: Sessions = await Sessions.query().equal(user_id=user_id, session_id=session_id).first()
+            if session.expires > time.time():
+                return Result(data=session.user_name)
+            else:
+                logger.warning(f"用户 {user_id} - {session.user_name} 登录状态已过期")
+                return Result(code=-1)
         except:
-            logger.warning(f"获取用户登录状态失败: {traceback.format_exc()}")
+            logger.warning(f"获取用户 {user_id} 登录状态失败: {traceback.format_exc()}")
             return Result(code=-1)
 
     @post("/create/group", summary="Create group (创建用户组)")
@@ -181,12 +184,18 @@ class UserContoller(Controller):
                     user_path = os.path.join(v, user.group_id)
                     if not await asyncio.to_thread(os.path.exists, user_path):
                         await asyncio.to_thread(os.mkdir, user_path)
-                token_dict = {'username': user.id, 'groupname': user.group_id, 'nickname': user.nickname, 'exp': time.time() + 36000}
-                token = jwt.encode(token_dict, SECRET_KEY, algorithm="HS256")
-                response = Response(Result().__dict__)
-                response.set_cookie('token', token)
+                session_str = f"a{user.group_id}-{time.time()}-{user.id}z"
+                session = str_md5(session_str)
+                response = Response(Result())
+                response.set_cookie('token', session)
                 response.set_cookie('u', user.id)
+                try:
+                    _ = await Sessions.get_one(user.id)
+                    await Sessions.update(user.id, session_id=session, user_name=user.nickname, group_id=user.group_id, expires=int(time.time()) + TOKEN_EXPIRE_TIME)
+                except:
+                    await Sessions.create(user_id=user.id, session_id=session, user_name=user.nickname, group_id=user.group_id, expires=int(time.time()) + TOKEN_EXPIRE_TIME)
                 result.data = user.nickname
+                response.content.data = user.nickname
                 result.msg = f"{Msg.Login.get_text(hh_no.lang).format(user.id)}{Msg.Success.get_text(hh_no.lang)}"
                 logger.info(f"{result.msg}, IP: {hh_no.ip}")
                 return response
@@ -204,6 +213,7 @@ class UserContoller(Controller):
     async def logout(self, hh: models.SessionBase) -> Result:
         response = Response(Result().__dict__)
         response.set_cookie('token', None)
+        await Sessions.query().equal(user_id=hh.username).delete()
         logger.info(f"{Msg.Logout.get_text(hh.lang).format(hh.username)}{Msg.Success.get_text(hh.lang)}, IP: {hh.ip}")
         return response
 

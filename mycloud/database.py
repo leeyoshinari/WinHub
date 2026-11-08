@@ -753,6 +753,16 @@ class User(Base, CRUDBase):
     update_time = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
 
+class Sessions(Base, CRUDBase):
+    __tablename__ = 'sessions'
+
+    user_id = Column(String(16), primary_key=True)
+    session_id = Column(String(16), nullable=False)
+    user_name = Column(String(16), nullable=False)
+    group_id = Column(String(16), nullable=False)
+    expires = Column(BigInteger, nullable=False)
+
+
 class FileExplorer(Base, CRUDBase):
     __tablename__ = 'file_explorer'
 
